@@ -59,7 +59,7 @@ Sources/SentinelCore/     scanning, scoring, ledger, actions (no UI; unit-tested
 Sources/ProcessSentinel/  SwiftUI app
 Sources/sentinel/         read-only command-line scanner
 Tests/SentinelCoreTests/  Swift Testing suite
-scripts/                  bundle.sh (.app), make-icon.sh (app icon), test.sh
+scripts/                  bundle.sh (.app, .dmg), release.sh (GitHub release), make-icon.sh (app icon), test.sh
 Resources/                AppIcon.icns
 ```
 
@@ -101,13 +101,13 @@ that built it. Two environment variables change that:
 | Variable | Effect |
 | --- | --- |
 | `SIGN_IDENTITY` | Certificate name or hash to sign with (see `security find-identity -v -p codesigning`). A `Developer ID Application: …` identity also gets the hardened runtime and a secure timestamp. |
-| `NOTARY_PROFILE` | Name of a `notarytool` keychain profile. Submits the app to Apple, waits for the verdict, staples the ticket and writes `dist/ProcessSentinel.zip`. Requires a Developer ID identity. |
+| `NOTARY_PROFILE` | Name of a `notarytool` keychain profile. Notarizes and staples the app, then packs it into a signed, notarized disk image (app + Applications shortcut) at `dist/ProcessSentinel-<version>.dmg`. Requires a Developer ID identity. |
 
 ```sh
 # Local use, with a stable identity across rebuilds
 SIGN_IDENTITY="Apple Development: Your Name (XXXXXXXXXX)" ./scripts/bundle.sh
 
-# Distribution: signed, notarized and stapled → dist/ProcessSentinel.zip
+# Distribution: signed, notarized and stapled → dist/ProcessSentinel-<version>.dmg
 SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" NOTARY_PROFILE=<profile> ./scripts/bundle.sh
 ```
 
@@ -123,6 +123,19 @@ ad-hoc and Apple Development signatures. One-time setup (paid Apple developer ac
 
    ```sh
    xcrun notarytool store-credentials <profile> --apple-id <Apple ID email> --team-id <TEAMID>
+   ```
+
+### Publishing a release
+
+`scripts/release.sh` runs the notarized build and publishes the disk image as a GitHub release
+tagged `v<version>`. It needs the [GitHub CLI](https://cli.github.com) (`gh auth login`) and a
+clean working tree that is pushed.
+
+1. Bump `VERSION` in `scripts/bundle.sh`, commit and push.
+2. Run:
+
+   ```sh
+   SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" NOTARY_PROFILE=<profile> ./scripts/release.sh
    ```
 
 ## Permissions & limits

@@ -1,9 +1,11 @@
 #!/bin/zsh
-# Builds a release binary and wraps it in ProcessSentinel.app (ad-hoc signed) under ./dist.
+# Builds a release binary and wraps it in ProcessSentinel.app under ./dist.
+# Optional: SIGN_IDENTITY (signing certificate), NOTARY_PROFILE (notarize and build a .dmg).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 CONFIG=${1:-release}
+VERSION=0.1.0   # app version; also names the .dmg and the GitHub release tag (v$VERSION)
 swift build --build-system native -c "$CONFIG" --product ProcessSentinel
 BIN=$(swift build --build-system native -c "$CONFIG" --show-bin-path)
 
@@ -24,7 +26,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleExecutable</key><string>ProcessSentinel</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleShortVersionString</key><string>$VERSION</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
@@ -43,14 +45,28 @@ codesign "${SIGN_ARGS[@]}" "$APP"
 
 # Notarization (optional): set NOTARY_PROFILE to a keychain profile created once with
 #   xcrun notarytool store-credentials <profile> --apple-id <id> --team-id <team>
-# Uploads the app to Apple, waits for the verdict, staples the ticket and zips the result.
+# Notarizes and staples the app, then packs it into a signed, notarized and stapled disk image
+# (app + Applications shortcut) at dist/ProcessSentinel-<version>.dmg.
 if [[ -n "${NOTARY_PROFILE:-}" ]]; then
     [[ "$IDENTITY" == "Developer ID"* ]] || { echo "Notarization needs a Developer ID identity" >&2; exit 1; }
-    ZIP=dist/ProcessSentinel.zip
-    ditto -c -k --keepParent "$APP" "$ZIP"
-    xcrun notarytool submit "$ZIP" --keychain-profile "$NOTARY_PROFILE" --wait
+    TMP=$(mktemp -d)
+    trap 'rm -rf "$TMP"' EXIT
+
+    # 1. The app itself, so the copy people drag out of the image carries its own ticket.
+    ditto -c -k --keepParent "$APP" "$TMP/ProcessSentinel.zip"
+    xcrun notarytool submit "$TMP/ProcessSentinel.zip" --keychain-profile "$NOTARY_PROFILE" --wait
     xcrun stapler staple "$APP"
-    ditto -c -k --keepParent "$APP" "$ZIP"   # re-zip with the stapled ticket
-    echo "Notarized $ZIP"
+
+    # 2. The disk image.
+    DMG=dist/ProcessSentinel-$VERSION.dmg
+    mkdir "$TMP/dmg"
+    ditto "$APP" "$TMP/dmg/ProcessSentinel.app"
+    ln -s /Applications "$TMP/dmg/Applications"
+    rm -f "$DMG"
+    hdiutil create -volname "Process Sentinel" -srcfolder "$TMP/dmg" -fs HFS+ -format UDZO -ov "$DMG"
+    codesign --force --sign "$IDENTITY" --timestamp "$DMG"
+    xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
+    xcrun stapler staple "$DMG"
+    echo "Notarized $DMG"
 fi
 echo "Built $APP"
