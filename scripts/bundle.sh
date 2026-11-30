@@ -31,5 +31,24 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-codesign --force --sign - "$APP"
+# Signing: ad-hoc by default. Set SIGN_IDENTITY to a certificate name or hash to sign with it,
+# e.g. SIGN_IDENTITY="Apple Development: ..." or "Developer ID Application: ...".
+# Developer ID builds get the hardened runtime and a secure timestamp, as notarization requires.
+IDENTITY=${SIGN_IDENTITY:--}
+SIGN_ARGS=(--force --sign "$IDENTITY")
+[[ "$IDENTITY" == "Developer ID"* ]] && SIGN_ARGS+=(--options runtime --timestamp)
+codesign "${SIGN_ARGS[@]}" "$APP"
+
+# Notarization (optional): set NOTARY_PROFILE to a keychain profile created once with
+#   xcrun notarytool store-credentials <profile> --apple-id <id> --team-id <team>
+# Uploads the app to Apple, waits for the verdict, staples the ticket and zips the result.
+if [[ -n "${NOTARY_PROFILE:-}" ]]; then
+    [[ "$IDENTITY" == "Developer ID"* ]] || { echo "Notarization needs a Developer ID identity" >&2; exit 1; }
+    ZIP=dist/ProcessSentinel.zip
+    ditto -c -k --keepParent "$APP" "$ZIP"
+    xcrun notarytool submit "$ZIP" --keychain-profile "$NOTARY_PROFILE" --wait
+    xcrun stapler staple "$APP"
+    ditto -c -k --keepParent "$APP" "$ZIP"   # re-zip with the stapled ticket
+    echo "Notarized $ZIP"
+fi
 echo "Built $APP"
