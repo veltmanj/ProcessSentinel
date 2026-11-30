@@ -92,6 +92,38 @@ swift run --build-system native sentinel --analyze <PID>
 >
 > With Xcode installed you can drop all three.
 
+## Signing & notarization
+
+`scripts/bundle.sh` signs the app ad-hoc by default, which is fine for running it on the Mac
+that built it. Two environment variables change that:
+
+| Variable | Effect |
+| --- | --- |
+| `SIGN_IDENTITY` | Certificate name or hash to sign with (see `security find-identity -v -p codesigning`). A `Developer ID Application: …` identity also gets the hardened runtime and a secure timestamp. |
+| `NOTARY_PROFILE` | Name of a `notarytool` keychain profile. Submits the app to Apple, waits for the verdict, staples the ticket and writes `dist/ProcessSentinel.zip`. Requires a Developer ID identity. |
+
+```sh
+# Local use, with a stable identity across rebuilds
+SIGN_IDENTITY="Apple Development: Your Name (XXXXXXXXXX)" ./scripts/bundle.sh
+
+# Distribution: signed, notarized and stapled → dist/ProcessSentinel.zip
+SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" NOTARY_PROFILE=<profile> ./scripts/bundle.sh
+```
+
+To give the app to other people you need the notarized build; Gatekeeper on other Macs rejects
+ad-hoc and Apple Development signatures. One-time setup (paid Apple developer account):
+
+1. Create a **Developer ID Application** certificate at developer.apple.com and add it to your
+   keychain. If it does not show up in `security find-identity -v -p codesigning`, install Apple's
+   intermediate certificate as well: "Developer ID – G2" from
+   <https://www.apple.com/certificateauthority/>.
+2. Create an app-specific password at account.apple.com and store it in the keychain under a
+   profile name of your choice:
+
+   ```sh
+   xcrun notarytool store-credentials <profile> --apple-id <Apple ID email> --team-id <TEAMID>
+   ```
+
 ## Permissions & limits
 
 - **Visibility.** Without admin rights, macOS shows paths and signatures for all processes,
