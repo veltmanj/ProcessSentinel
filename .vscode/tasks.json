@@ -1,0 +1,37 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Build (debug)",
+            "type": "shell",
+            "command": "swift build --build-system native",
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": ["$swiftc"]
+        },
+        {
+            "label": "Run app",
+            "type": "shell",
+            "command": "swift run --build-system native ProcessSentinel",
+            "problemMatcher": ["$swiftc"]
+        },
+        {
+            "label": "Test",
+            "type": "shell",
+            "command": "./scripts/test.sh",
+            "group": { "kind": "test", "isDefault": true },
+            "problemMatcher": ["$swiftc"]
+        },
+        {
+            "label": "CLI scan",
+            "type": "shell",
+            "command": "swift run --build-system native sentinel --min 15",
+            "problemMatcher": ["$swiftc"]
+        },
+        {
+            "label": "Bundle .app (release)",
+            "type": "shell",
+            "command": "./scripts/bundle.sh && open dist",
+            "problemMatcher": ["$swiftc"]
+        }
+    ]
+}

@@ -1,0 +1,22 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "name": "Debug ProcessSentinel",
+            "program": "${workspaceFolder}/.build/debug/ProcessSentinel",
+            "cwd": "${workspaceFolder}",
+            "preLaunchTask": "Build (debug)"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "name": "Debug sentinel CLI",
+            "program": "${workspaceFolder}/.build/debug/sentinel",
+            "args": ["--min", "15"],
+            "cwd": "${workspaceFolder}",
+            "preLaunchTask": "Build (debug)"
+        }
+    ]
+}

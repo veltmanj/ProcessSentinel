@@ -1,0 +1,109 @@
+# Process Sentinel
+
+A native macOS app (SwiftUI) that watches running processes, flags those that are not accounted
+for by mainstream, properly signed software, and lets you triage them through a
+**whitelist / greylist / blacklist** ledger.
+
+## How it works
+
+```
+ every N seconds                 RiskEngine (heuristics)            Ledger (JSON)
+┌──────────────┐  ProcessRecord ┌───────────────────────┐ score ┌──────────────────────┐
+│ProcessScanner├───────────────►│ signature, location,  ├──────►│ whitelist → safe     │
+│ libproc      │                │ network, persistence, │       │ greylist  → review   │
+│ Security.fw  │                │ injection, privilege  │       │ blacklist → kill/... │
+│ lsof         │                └───────────────────────┘       └──────────────────────┘
+└──────────────┘          score ≥ threshold & not yet in a list ──► auto-greylist
+```
+
+1. **Scan** – every process is enumerated through `libproc`, with its executable path, parent,
+   user, arguments and environment. Its code signature is checked with the Security framework,
+   non-Apple binaries are hashed (SHA-256), open sockets are collected with `lsof`, and
+   LaunchAgents/Daemons that start it are found.
+2. **Score** – `RiskEngine` adds weighted findings (0–100). Network and location heuristics are
+   scaled by how much the signer is trusted, so Word or Dropbox listening on a port scores 0, while
+   an unsigned binary in a hidden folder doing the same scores high.
+3. **Classify** – the process identity (Apple ID, *team ID + bundle ID* for signed code, or the
+   SHA-256 for unsigned code) is looked up in the ledger. Unknown processes at or above the
+   threshold (default 30) are put on the **greylist** automatically.
+4. **Analyze** – the *Analyze* button runs `DeepAnalyzer`: full signature and resource validation,
+   a check that the running code still matches its signature, notarization, risky entitlements,
+   the quarantine flag and download URL, the parent chain, child processes, files open for
+   writing, unsigned third-party libraries, and persistence. It ends with a recommendation.
+5. **Verdict**
+   - **Mark Safe** → whitelist. Signed apps match on team + bundle ID, so updates stay trusted.
+     Unsigned binaries match on their hash, so any change sends them back for review.
+   - **Mark Malicious** → blacklist, with optional: kill now, disable launch items, block incoming
+     connections in the macOS firewall, and move the binary to a restorable quarantine folder.
+     Blacklisted binaries are also matched on hash, so renaming or re-signing doesn't hide them,
+     and they are killed whenever they show up (setting *auto-kill*).
+
+### Heuristics
+
+| Area | Examples (weight) |
+|---|---|
+| Signature | unsigned (35), ad-hoc (28), broken signature (45), non-distribution cert (15), unknown vendor (5) |
+| Location | temp dirs (25), hidden directory or file (25/20), `/Users/Shared` (20), Downloads (15) |
+| Tampering | binary deleted after launch (40), `DYLD_INSERT_LIBRARIES` (35), Apple process name not signed by Apple (45) |
+| Network | shell holding a socket (50), `nc`/`socat` active (30), exposed listener (22), outbound to internet (12), ports used by RATs/IRC/miners (25) |
+| Other | launchd persistence (15), root without a trusted signature (15), downloaded and unsigned (10) |
+
+The weights are in [RiskEngine.swift](Sources/SentinelCore/RiskEngine.swift), and the
+known-vendor team IDs are in [TrustedVendors.swift](Sources/SentinelCore/TrustedVendors.swift).
+You can also add vendors in Settings → Trusted Vendors, or from a process's *More* menu.
+
+## Project layout
+
+```
+Sources/SentinelCore/     scanning, scoring, ledger, actions (no UI; unit-tested)
+Sources/ProcessSentinel/  SwiftUI app
+Sources/sentinel/         read-only command-line scanner
+Tests/SentinelCoreTests/  Swift Testing suite
+scripts/                  bundle.sh (.app), test.sh
+```
+
+Data is stored in `~/Library/Application Support/ProcessSentinel/`: `ledger.json`,
+`trusted-vendors.json` and `Quarantine/`.
+
+## Build & run (VS Code)
+
+Install the **Swift** extension (recommended automatically). Then use:
+
+- **⇧⌘B** – build · **F5** – debug the app · *Tasks: Run Test Task* – tests
+- Tasks: *Run app*, *CLI scan*, *Bundle .app (release)*
+
+From the terminal:
+
+```sh
+swift run --build-system native ProcessSentinel     # app
+swift run --build-system native sentinel --min 15   # CLI: list risky processes
+swift run --build-system native sentinel --analyze <PID>
+./scripts/test.sh
+./scripts/bundle.sh && open dist/ProcessSentinel.app
+```
+
+> **Command Line Tools notes.** This machine has only the Command Line Tools (no Xcode), which
+> makes three workarounds necessary:
+> 1. `--build-system native` – the newer default SwiftPM build backend fails with
+>    "Unknown error parsing property list" even on an empty package.
+> 2. `@ViewState` instead of `@State` – the SDK now implements `@State` as a macro whose plugin
+>    ships only with Xcode. `ViewState` is a plain alias for the same property wrapper.
+> 3. `scripts/test.sh` adds the Swift Testing framework path.
+>
+> With Xcode installed you can drop all three.
+
+## Permissions & limits
+
+- **Visibility.** Without admin rights, macOS shows paths and signatures for all processes,
+  but sockets, open files and environment variables only for your own processes. Use
+  **Full scan** (toolbar, ⇧⌘R) to run the socket scan once with administrator rights, or run
+  the CLI with `sudo`.
+- **Blocking.** The macOS Application Firewall only filters *incoming* connections. Outbound
+  traffic from blacklisted processes is stopped by killing them (auto-kill). Real per-process
+  outbound filtering needs a Network Extension content filter, which requires a paid Apple
+  developer account and the matching entitlement. That's a natural next step.
+- **Event-driven monitoring.** Polling every N seconds can miss very short-lived processes.
+  The Endpoint Security framework would give real-time exec/network events, but it needs an
+  Apple-granted entitlement.
+- These are heuristics. A score is a prompt to look closer, not a verdict. Clever malware
+  can be signed and notarized, so use Analyze and the VirusTotal hash lookup.
