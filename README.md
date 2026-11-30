@@ -59,7 +59,8 @@ Sources/SentinelCore/     scanning, scoring, ledger, actions (no UI; unit-tested
 Sources/ProcessSentinel/  SwiftUI app
 Sources/sentinel/         read-only command-line scanner
 Tests/SentinelCoreTests/  Swift Testing suite
-scripts/                  bundle.sh (.app), test.sh
+scripts/                  bundle.sh (.app), make-icon.sh (app icon), test.sh
+Resources/                AppIcon.icns
 ```
 
 Data is stored in `~/Library/Application Support/ProcessSentinel/`: `ledger.json`,
