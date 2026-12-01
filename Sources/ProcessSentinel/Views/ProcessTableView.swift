@@ -51,6 +51,10 @@ struct ProcessTableView: View {
                         NetSummary(record: p.record)
                     }
                     .width(70)
+                    TableColumn("Traffic", value: \.uploadRate) { p in
+                        TrafficSummary(traffic: p.record.traffic)
+                    }
+                    .width(min: 110, ideal: 140)
                     TableColumn("Risk", value: \.score) { p in ScoreView(score: p.score) }
                         .width(90)
                 }
@@ -95,12 +99,32 @@ struct NetSummary: View {
     }
 }
 
+/// Current upload and download rate of a process.
+struct TrafficSummary: View {
+    let traffic: ProcessTraffic?
+    var body: some View {
+        if let t = traffic, t.rateOut >= 1 || t.rateIn >= 1 {
+            HStack(spacing: 6) {
+                Text("↑ \(ByteFormat.rate(t.rateOut))").foregroundStyle(t.rateOut >= 50_000 ? .orange : .primary)
+                Text("↓ \(ByteFormat.rate(t.rateIn))").foregroundStyle(.secondary)
+            }
+            .font(.caption.monospacedDigit())
+            .lineLimit(1)
+            .help("Sent \(ByteFormat.size(t.bytesOut)), received \(ByteFormat.size(t.bytesIn)) in total")
+        }
+    }
+}
+
 struct ProcessContextMenu: View {
     @EnvironmentObject var model: AppModel
     let process: MonitoredProcess
 
     var body: some View {
         Button("Analyze") { Task { await model.analyze(process) } }
+        Button("Capture Traffic…") {
+            model.selectedPID = process.pid
+            model.captureRequest = process.pid
+        }
         Divider()
         Button("Mark Safe (Whitelist)") { model.markSafe(process, note: "") }
         Button("Add to Greylist") { model.markSuspicious(process) }

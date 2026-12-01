@@ -8,6 +8,7 @@ struct ProcessDetailView: View {
     @ViewState private var showReport = false
     @ViewState private var showMalicious = false
     @ViewState private var confirmKill = false
+    @ViewState private var showCapture = false
 
     private var r: ProcessRecord { process.record }
 
@@ -50,6 +51,12 @@ struct ProcessDetailView: View {
                     }
                 }
 
+                section("Traffic") {
+                    TrafficSection(traffic: r.traffic)
+                    Button { showCapture = true } label: { Label("Capture Traffic…", systemImage: "waveform.path.ecg") }
+                        .help("Record this process's packets for a short time and decode them (asks for an administrator password)")
+                }
+
                 section("Network (\(r.connections.count))") {
                     if r.connections.isEmpty {
                         Text("No open sockets visible. Use Full scan to include processes owned by other users.")
@@ -69,6 +76,15 @@ struct ProcessDetailView: View {
         }
         .sheet(isPresented: $showMalicious) {
             MaliciousSheet(process: process)
+        }
+        .sheet(isPresented: $showCapture) {
+            CaptureView(process: process)
+        }
+        .onChange(of: model.captureRequest, initial: true) { _, requested in
+            if requested == process.pid {
+                showCapture = true
+                model.captureRequest = nil
+            }
         }
         .confirmationDialog("Kill \(r.name) (pid \(r.pid))?", isPresented: $confirmKill) {
             Button("Kill", role: .destructive) { Task { await model.kill(process, reason: "manual") } }
@@ -146,6 +162,42 @@ struct ProcessDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.headline)
             content()
+        }
+    }
+}
+
+/// Transfer rates, totals and the busiest flows of a process.
+struct TrafficSection: View {
+    let traffic: ProcessTraffic?
+
+    var body: some View {
+        if let t = traffic, t.bytesIn + t.bytesOut > 0 {
+            InfoRow(label: "Now", value: "↑ \(ByteFormat.rate(t.rateOut))   ↓ \(ByteFormat.rate(t.rateIn))")
+            InfoRow(label: "Total", value: "↑ \(ByteFormat.size(t.bytesOut)) sent   ↓ \(ByteFormat.size(t.bytesIn)) received")
+            if t.windowSeconds >= 30 {
+                InfoRow(label: "Upload, last minute", value: "\(ByteFormat.rate(t.sustainedUploadRate)) on average",
+                        flag: t.sustainedUploadRate >= 50_000 ? .medium : nil)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(t.flows.prefix(12)) { f in
+                    HStack(spacing: 8) {
+                        Text(f.proto).font(.caption.monospaced()).frame(width: 34, alignment: .leading)
+                        Text(f.remoteAddress ?? "from any → \(f.localAddress)").font(.callout.monospaced()).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 8)
+                        Text("↑ \(ByteFormat.size(f.bytesOut))  ↓ \(ByteFormat.size(f.bytesIn))")
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        if f.rateOut >= 1 || f.rateIn >= 1 {
+                            Text("\(ByteFormat.rate(f.rateOut + f.rateIn))").font(.caption.monospacedDigit()).foregroundStyle(.blue)
+                        }
+                    }
+                    .textSelection(.enabled)
+                }
+                if t.flows.count > 12 {
+                    Text("and \(t.flows.count - 12) more connections").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        } else {
+            Text("No data transferred since monitoring began.").font(.callout).foregroundStyle(.secondary)
         }
     }
 }

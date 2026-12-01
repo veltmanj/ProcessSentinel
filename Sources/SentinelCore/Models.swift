@@ -88,6 +88,79 @@ public struct NetworkConnection: Codable, Sendable, Hashable, Identifiable {
     public var remotePort: Int? { remoteAddress.flatMap(AddressClassifier.port(of:)) }
 }
 
+// MARK: - Traffic
+
+/// One open flow of a process with its byte counters, as measured by `TrafficMonitor`.
+public struct TrafficFlow: Sendable, Hashable, Identifiable {
+    public var id: String { key }
+    public var key: String
+    public var proto: String              // TCP / UDP
+    public var localAddress: String
+    public var remoteAddress: String?
+    public var interface: String?
+    public var bytesIn: UInt64            // lifetime of the flow
+    public var bytesOut: UInt64
+    public var rateIn: Double             // bytes per second over the last sample interval
+    public var rateOut: Double
+
+    public init(key: String, proto: String, localAddress: String, remoteAddress: String?, interface: String? = nil,
+                bytesIn: UInt64, bytesOut: UInt64, rateIn: Double = 0, rateOut: Double = 0) {
+        self.key = key
+        self.proto = proto
+        self.localAddress = localAddress
+        self.remoteAddress = remoteAddress
+        self.interface = interface
+        self.bytesIn = bytesIn
+        self.bytesOut = bytesOut
+        self.rateIn = rateIn
+        self.rateOut = rateOut
+    }
+}
+
+/// How much data a process is transferring.
+public struct ProcessTraffic: Sendable, Hashable {
+    /// Bytes seen on the process's flows: what its open flows had already carried when
+    /// monitoring began, plus everything transferred since.
+    public var bytesIn: UInt64
+    public var bytesOut: UInt64
+    /// Bytes per second over the last sample interval.
+    public var rateIn: Double
+    public var rateOut: Double
+    /// Average upload to non-loopback peers, in bytes per second, over the last `windowSeconds`.
+    public var sustainedUploadRate: Double
+    public var windowSeconds: Double
+    /// Flows that have carried data, busiest first.
+    public var flows: [TrafficFlow]
+
+    public init(bytesIn: UInt64 = 0, bytesOut: UInt64 = 0, rateIn: Double = 0, rateOut: Double = 0,
+                sustainedUploadRate: Double = 0, windowSeconds: Double = 0, flows: [TrafficFlow] = []) {
+        self.bytesIn = bytesIn
+        self.bytesOut = bytesOut
+        self.rateIn = rateIn
+        self.rateOut = rateOut
+        self.sustainedUploadRate = sustainedUploadRate
+        self.windowSeconds = windowSeconds
+        self.flows = flows
+    }
+}
+
+public enum ByteFormat {
+    /// "0 B", "840 B", "12 KB", "3.4 MB", "1.25 GB" (decimal units, like Activity Monitor).
+    public static func size(_ bytes: UInt64) -> String {
+        let b = Double(bytes)
+        switch b {
+        case ..<1000: return "\(bytes) B"
+        case ..<1e6: return String(format: "%.0f KB", b / 1e3)
+        case ..<1e9: return String(format: "%.1f MB", b / 1e6)
+        default: return String(format: "%.2f GB", b / 1e9)
+        }
+    }
+
+    public static func rate(_ bytesPerSecond: Double) -> String {
+        size(UInt64(max(0, bytesPerSecond).rounded())) + "/s"
+    }
+}
+
 // MARK: - Process
 
 public struct ProcessRecord: Identifiable, Sendable, Hashable {
@@ -109,12 +182,14 @@ public struct ProcessRecord: Identifiable, Sendable, Hashable {
     public var connections: [NetworkConnection]
     public var persistenceItems: [String]
     public var parentName: String?
+    /// Live traffic measurement; nil until the traffic monitor has seen the process.
+    public var traffic: ProcessTraffic?
 
     public init(pid: Int32, ppid: Int32 = 1, uid: UInt32 = 501, user: String = "user", name: String,
                 path: String?, startTime: Date? = nil, arguments: [String] = [], injectionVariables: [String] = [],
                 signing: SigningInfo = .unknown, sha256: String? = nil, binaryExists: Bool = true,
                 isQuarantined: Bool = false, connections: [NetworkConnection] = [], persistenceItems: [String] = [],
-                parentName: String? = nil) {
+                parentName: String? = nil, traffic: ProcessTraffic? = nil) {
         self.pid = pid
         self.ppid = ppid
         self.uid = uid
@@ -131,6 +206,7 @@ public struct ProcessRecord: Identifiable, Sendable, Hashable {
         self.connections = connections
         self.persistenceItems = persistenceItems
         self.parentName = parentName
+        self.traffic = traffic
     }
 
     public var listeningConnections: [NetworkConnection] { connections.filter(\.isListening) }
@@ -266,6 +342,8 @@ public struct MonitoredProcess: Identifiable, Sendable, Hashable {
     public var score: Int { assessment.score }
     public var signer: String { record.signing.status.label }
     public var connectionCount: Int { record.connections.count }
+    public var uploadRate: Double { record.traffic?.rateOut ?? 0 }
+    public var downloadRate: Double { record.traffic?.rateIn ?? 0 }
     public var dispositionRank: Int {
         switch disposition {
         case .blacklisted: 3

@@ -11,6 +11,7 @@ public struct ScanResult: Sendable {
 /// Orchestrates scanning, scoring and ledger classification.
 public final class SentinelEngine: @unchecked Sendable {
     public let scanner = ProcessScanner()
+    public let traffic = TrafficMonitor()
     public let ledger: Ledger
     public private(set) var vendors: TrustedVendors
     private let vendorsURL: URL
@@ -40,7 +41,9 @@ public final class SentinelEngine: @unchecked Sendable {
 
     public func scanSync(elevatedNetwork: Bool = false) -> ScanResult {
         let start = Date()
-        let records = scanner.scan(elevatedNetwork: elevatedNetwork)
+        var records = scanner.scan(elevatedNetwork: elevatedNetwork)
+        let measured = traffic.sample()
+        for i in records.indices { records[i].traffic = measured[records[i].pid] }
         let engine = riskEngine
         var processes: [MonitoredProcess] = []
         var newGrey: [MonitoredProcess] = []
@@ -63,7 +66,9 @@ public final class SentinelEngine: @unchecked Sendable {
 
     /// Re-scans a single process (used after actions or for deep analysis).
     public func refresh(pid: Int32) -> MonitoredProcess? {
-        scanner.record(for: pid).map { classify($0, engine: riskEngine) }
+        guard var record = scanner.record(for: pid) else { return nil }
+        record.traffic = traffic.current[pid]
+        return classify(record, engine: riskEngine)
     }
 
     public func classify(_ record: ProcessRecord, engine: RiskEngine) -> MonitoredProcess {

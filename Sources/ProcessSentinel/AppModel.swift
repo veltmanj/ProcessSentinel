@@ -32,6 +32,8 @@ final class AppModel: ObservableObject {
     @Published var reports: [Int32: AnalysisReport] = [:]
     @Published var analyzing: Set<Int32> = []
     @Published var suspended: Set<Int32> = []
+    /// Set to a PID to open the traffic capture sheet for it.
+    @Published var captureRequest: Int32?
 
     // Settings (persisted in UserDefaults)
     @AppStorage("autoScan") var autoScan = true { didSet { scheduleTimer() } }
@@ -41,11 +43,18 @@ final class AppModel: ObservableObject {
     @AppStorage("notifyOnNewSuspicious") var notifyOnNewSuspicious = true
 
     private var timer: Timer?
+    private var meterTimer: Timer?
+    private var isSampling = false
+    /// Seconds between traffic measurements.
+    static let meterInterval = 3.0
 
     init() {
         engine.greylistThreshold = threshold
         reloadLedger()
         scheduleTimer()
+        meterTimer = Timer.scheduledTimer(withTimeInterval: Self.meterInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.sampleTraffic() }
+        }
         Task { await scan() }
     }
 
@@ -56,7 +65,9 @@ final class AppModel: ObservableObject {
     }
 
     var networkActive: [MonitoredProcess] {
-        processes.filter { !$0.record.connections.isEmpty }
+        processes.filter {
+            !$0.record.connections.isEmpty || ($0.record.traffic.map { $0.bytesIn + $0.bytesOut > 0 } ?? false)
+        }
     }
 
     func process(pid: Int32?) -> MonitoredProcess? {
@@ -105,6 +116,23 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Refreshes the transfer rates between full scans.
+    private func sampleTraffic() async {
+        guard !isSampling else { return }
+        isSampling = true
+        let monitor = engine.traffic
+        let measured = await background { monitor.sample() }
+        isSampling = false
+
+        var updated = processes
+        var changed = false
+        for i in updated.indices where updated[i].record.traffic != measured[updated[i].pid] {
+            updated[i].record.traffic = measured[updated[i].pid]
+            changed = true
+        }
+        if changed { processes = updated }
+    }
+
     func reloadLedger() {
         ledger = engine.ledger.all.sorted { $0.updatedAt > $1.updatedAt }
     }
@@ -121,6 +149,25 @@ final class AppModel: ObservableObject {
         } else {
             log(.error, "\(p.name) (pid \(p.pid)) exited before it could be analyzed")
         }
+    }
+
+    /// Records the process's packets (administrator prompt) and decodes them.
+    /// Creating `stopFile` ends the recording early; the results are written next to it.
+    func capture(_ p: MonitoredProcess, seconds: Int, stopFile: URL) async -> Result<CaptureResult, CaptureError> {
+        let pid = p.pid, name = p.name
+        log(.action, "Recording traffic of \(name) (pid \(pid)) for \(seconds) s")
+        let outcome = await background {
+            PacketCapture.run(pid: pid, name: name, seconds: seconds,
+                              directory: stopFile.deletingLastPathComponent(), stopFile: stopFile)
+        }
+        switch outcome {
+        case .success(let r):
+            log(.info, "Captured \(r.packetCount) packets of \(name): \(r.conversations.count) connection(s), "
+                + "\(ByteFormat.size(UInt64(r.bytesOut))) sent, \(ByteFormat.size(UInt64(r.bytesIn))) received")
+        case .failure(let error):
+            log(.error, "Capture of \(name) failed: \(error.message)")
+        }
+        return outcome
     }
 
     // MARK: - Verdicts

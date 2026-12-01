@@ -11,6 +11,13 @@ public enum Shell {
     /// Runs an executable directly (no shell interpolation) and captures its output.
     @discardableResult
     public static func run(_ executable: String, _ arguments: [String], timeout: TimeInterval = 30) -> ShellResult {
+        let raw = runRaw(executable, arguments, timeout: timeout)
+        return ShellResult(status: raw.status, stdout: String(decoding: raw.stdout, as: UTF8.self), stderr: raw.stderr)
+    }
+
+    /// Like `run`, but returns standard output as bytes — for large or non-text output.
+    public static func runRaw(_ executable: String, _ arguments: [String], timeout: TimeInterval = 30)
+        -> (status: Int32, stdout: Data, stderr: String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
@@ -21,7 +28,7 @@ public enum Shell {
         do {
             try process.run()
         } catch {
-            return ShellResult(status: -1, stdout: "", stderr: error.localizedDescription)
+            return (-1, Data(), error.localizedDescription)
         }
 
         let timer = DispatchSource.makeTimerSource(queue: .global())
@@ -42,9 +49,7 @@ public enum Shell {
         process.waitUntilExit()
         timer.cancel()
 
-        return ShellResult(status: process.terminationStatus,
-                           stdout: String(decoding: outData, as: UTF8.self),
-                           stderr: String(decoding: errData, as: UTF8.self))
+        return (process.terminationStatus, outData, String(decoding: errData, as: UTF8.self))
     }
 
     /// Single-quotes a string for safe use inside a /bin/sh command line.

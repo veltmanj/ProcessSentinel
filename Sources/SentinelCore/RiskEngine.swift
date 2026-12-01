@@ -26,6 +26,10 @@ public struct RiskEngine: Sendable {
     ]
     // Ports frequently used by RATs, reverse shells, IRC botnets and miners.
     static let notoriousPorts: Set<Int> = [1337, 31337, 4444, 4445, 5555, 6666, 6667, 6697, 12345, 27374, 3333, 14444, 9001, 9050]
+    /// Average upload (bytes/s) that counts as a sustained stream: about 400 kbit/s, the low
+    /// end of a video feed, held for at least `uploadMinimumWindow` seconds.
+    static let sustainedUploadThreshold: Double = 50_000
+    static let uploadMinimumWindow: Double = 30
     static let commonPorts: Set<Int> = [53, 80, 123, 443, 993, 995, 587, 465, 143, 5223, 5228, 8080, 8443, 3478, 3479, 5349, 19302]
 
     public func tier(for signing: SigningInfo) -> TrustTier {
@@ -182,6 +186,14 @@ public struct RiskEngine: Sendable {
         if exposed.contains(where: { $0.localPort.map(Self.notoriousPorts.contains) ?? false }) && tier != .apple {
             add("net.badListen", "Listens on a port used by backdoors",
                 "Bound to a port commonly used by bind shells/backdoors.", 25, .high)
+        }
+
+        if let t = p.traffic, t.windowSeconds >= Self.uploadMinimumWindow, t.sustainedUploadRate >= Self.sustainedUploadThreshold {
+            let w = Int((20 * netFactor).rounded())
+            add("net.upload", "Sustained upload",
+                "Sending about \(ByteFormat.rate(t.sustainedUploadRate)) on average over the last \(Int(t.windowSeconds)) s "
+                    + "(\(ByteFormat.size(t.bytesOut)) sent, \(ByteFormat.size(t.bytesIn)) received in total).",
+                w, w >= 15 ? .medium : .info)
         }
 
         // 7. Persistence

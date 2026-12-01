@@ -38,6 +38,24 @@ for by mainstream, properly signed software, and lets you triage them through a
      Blacklisted binaries are also matched on hash, so renaming or re-signing doesn't hide them,
      and they are killed whenever they show up (setting *auto-kill*).
 
+### Network traffic
+
+- **Traffic meter.** Every 3 seconds the app reads the kernel's byte counters per process and
+  connection (`nettop`, no administrator rights needed). The *Traffic* column shows the current
+  upload and download rate; a process's detail view shows totals and its busiest connections.
+  A process that keeps uploading (50 KB/s or more on average over the last minute, loopback
+  excluded) gets a *Sustained upload* finding.
+- **Capture Traffic…** (detail view or context menu) records a process's packets for 10–60
+  seconds with `tcpdump` and decodes them. Unencrypted connections (plain HTTP, DNS, simple
+  remote shells) are shown as readable text in both directions. For encrypted connections (TLS,
+  QUIC, SSH) only the server name, timing and volume are visible; the content cannot be read.
+  The process's packets can be saved as a pcap-ng file for Wireshark.
+
+  Recording needs administrator rights. macOS leaves the process label off many outgoing
+  packets, so the recording covers all traffic on the Mac for the chosen time; the packets that
+  are labelled identify the process's sockets, everything on those sockets is kept, and the
+  full recording is deleted immediately afterwards.
+
 ### Heuristics
 
 | Area | Examples (weight) |
@@ -45,7 +63,7 @@ for by mainstream, properly signed software, and lets you triage them through a
 | Signature | unsigned (35), ad-hoc (28), broken signature (45), non-distribution cert (15), unknown vendor (5) |
 | Location | temp dirs (25), hidden directory or file (25/20), `/Users/Shared` (20), Downloads (15) |
 | Tampering | binary deleted after launch (40), `DYLD_INSERT_LIBRARIES` (35), Apple process name not signed by Apple (45) |
-| Network | shell holding a socket (50), `nc`/`socat` active (30), exposed listener (22), outbound to internet (12), ports used by RATs/IRC/miners (25) |
+| Network | shell holding a socket (50), `nc`/`socat` active (30), exposed listener (22), outbound to internet (12), ports used by RATs/IRC/miners (25), sustained upload (20) |
 | Other | launchd persistence (15), root without a trusted signature (15), downloaded and unsigned (10) |
 
 The weights are in [RiskEngine.swift](Sources/SentinelCore/RiskEngine.swift), and the
@@ -79,6 +97,8 @@ From the terminal:
 swift run --build-system native ProcessSentinel     # app
 swift run --build-system native sentinel --min 15   # CLI: list risky processes
 swift run --build-system native sentinel --analyze <PID>
+swift run --build-system native sentinel --traffic 5      # CLI: data sent/received per process over 5 s
+swift run --build-system native sentinel --capture <PID> --seconds 15   # CLI: record and decode packets (admin prompt)
 ./scripts/test.sh
 ./scripts/bundle.sh && open dist/ProcessSentinel.app
 ```
