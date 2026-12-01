@@ -145,13 +145,34 @@ ad-hoc and Apple Development signatures. One-time setup (paid Apple developer ac
    xcrun notarytool store-credentials <profile> --apple-id <Apple ID email> --team-id <TEAMID>
    ```
 
+### Automatic updates
+
+The bundled app updates itself with [Sparkle](https://sparkle-project.org): *Process Sentinel →
+Check for Updates…*, or automatically (Settings → General → Updates). How it fits together:
+
+- The app's `Info.plist` points at `releases/latest/download/appcast.xml` of this repository
+  (`SUFeedURL`) and carries a public key (`SUPublicEDKey`). `scripts/bundle.sh` writes both.
+- A notarized build also writes `dist/appcast.xml`, describing that version and carrying a
+  signature of the disk image made with the matching private key. `scripts/release.sh` uploads
+  it next to the image.
+- Sparkle installs a download only if that signature and the Developer ID signature check out.
+
+The feed and the downloads must be reachable without logging in, so **updates only work while
+the repository (or wherever the releases are hosted) is public**.
+
+To build your own fork: run `.build/artifacts/sparkle/Sparkle/bin/generate_keys --account
+ProcessSentinel` once (it stores the private key in your login keychain; back it up with `-x`)
+and put the public key it prints in `SPARKLE_PUBLIC_KEY` in `scripts/bundle.sh`. Whoever has
+the private key can publish updates the app will accept, so it never goes in the repository.
+
 ### Publishing a release
 
 `scripts/release.sh` runs the notarized build and publishes the disk image as a GitHub release
 tagged `v<version>`. It needs the [GitHub CLI](https://cli.github.com) (`gh auth login`) and a
 clean working tree that is pushed.
 
-1. Bump `VERSION` in `scripts/bundle.sh`, commit and push.
+1. Bump `VERSION` in `scripts/bundle.sh`, commit and push. (The build number is the commit
+   count, so it grows by itself.)
 2. Run:
 
    ```sh

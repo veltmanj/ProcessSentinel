@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var updater: UpdaterModel
     @ViewState private var newTeamID = ""
     @ViewState private var newVendorName = ""
     @ViewState private var vendorRevision = 0
@@ -26,6 +27,23 @@ struct SettingsView: View {
                 Section("Enforcement") {
                     Toggle("Kill blacklisted processes when they start", isOn: $model.autoKillBlacklisted)
                     Toggle("Bounce the Dock icon for new suspicious processes", isOn: $model.notifyOnNewSuspicious)
+                }
+                Section("Updates") {
+                    LabeledContent("Version", value: updater.currentVersion)
+                    if updater.isAvailable {
+                        Toggle("Check for updates automatically", isOn: $updater.automaticallyChecks)
+                        LabeledContent("Last checked") {
+                            HStack {
+                                Text(updater.lastCheck?.formatted(date: .abbreviated, time: .shortened) ?? "never")
+                                    .foregroundStyle(.secondary)
+                                Button("Check Now") { updater.checkForUpdates() }
+                                    .disabled(!updater.canCheckForUpdates)
+                            }
+                        }
+                    } else {
+                        Text("Updates are only available in the bundled app, not when run with swift run.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Section("Data") {
                     LabeledContent("Ledger") {
@@ -67,6 +85,6 @@ struct SettingsView: View {
             .padding()
             .tabItem { Label("Trusted Vendors", systemImage: "building.2") }
         }
-        .frame(width: 560, height: 460)
+        .frame(width: 560, height: 560)
     }
 }

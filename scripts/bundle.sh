@@ -5,14 +5,31 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 CONFIG=${1:-release}
-VERSION=0.2.1   # app version; also names the .dmg and the GitHub release tag (v$VERSION)
+VERSION=0.3.0   # app version; also names the .dmg and the GitHub release tag (v$VERSION)
+# Build number: must grow with every release, because Sparkle compares it to decide what is newer.
+BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
+
+# Auto-update (Sparkle). The app reads its update feed from the latest GitHub release, and only
+# installs downloads signed with the private half of this key, which generate_keys keeps in the
+# login keychain under SPARKLE_ACCOUNT.
+REPO_URL=$(git remote get-url origin | sed -e 's/\.git$//')
+FEED_URL=$REPO_URL/releases/latest/download/appcast.xml
+SPARKLE_PUBLIC_KEY="eGUDHXTz7Tj1sfTE6yFJYPltktc+q2uPucWBkmik290="
+SPARKLE_ACCOUNT=ProcessSentinel
+SPARKLE_BIN=.build/artifacts/sparkle/Sparkle/bin
 swift build --build-system native -c "$CONFIG" --product ProcessSentinel
 BIN=$(swift build --build-system native -c "$CONFIG" --show-bin-path)
 
 APP=dist/ProcessSentinel.app
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN/ProcessSentinel" "$APP/Contents/MacOS/ProcessSentinel"
+
+# Sparkle.framework goes inside the app; SwiftPM only tells the binary to look next to itself.
+SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+ditto "$BIN/Sparkle.framework" "$SPARKLE"
+rm -rf "$SPARKLE"/{Headers,PrivateHeaders,Modules} "$SPARKLE"/Versions/B/{Headers,PrivateHeaders,Modules}
+install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/ProcessSentinel"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"   # regenerate with scripts/make-icon.sh
 
 cat > "$APP/Contents/Info.plist" <<PLIST
@@ -27,10 +44,13 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$VERSION</string>
-    <key>CFBundleVersion</key><string>3</string>
+    <key>CFBundleVersion</key><string>$BUILD</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>SUFeedURL</key><string>$FEED_URL</string>
+    <key>SUPublicEDKey</key><string>$SPARKLE_PUBLIC_KEY</string>
+    <key>SUEnableAutomaticChecks</key><true/>
 </dict>
 </plist>
 PLIST
@@ -41,6 +61,12 @@ PLIST
 IDENTITY=${SIGN_IDENTITY:--}
 SIGN_ARGS=(--force --sign "$IDENTITY")
 [[ "$IDENTITY" == "Developer ID"* ]] && SIGN_ARGS+=(--options runtime --timestamp)
+# Sparkle's helpers are signed first, innermost first, then the framework, then the app.
+codesign "${SIGN_ARGS[@]}" "$SPARKLE/Versions/B/XPCServices/Installer.xpc"
+codesign "${SIGN_ARGS[@]}" --preserve-metadata=entitlements "$SPARKLE/Versions/B/XPCServices/Downloader.xpc"
+codesign "${SIGN_ARGS[@]}" "$SPARKLE/Versions/B/Autoupdate"
+codesign "${SIGN_ARGS[@]}" "$SPARKLE/Versions/B/Updater.app"
+codesign "${SIGN_ARGS[@]}" "$SPARKLE"
 codesign "${SIGN_ARGS[@]}" "$APP"
 
 # Notarization (optional): set NOTARY_PROFILE to a keychain profile created once with
@@ -68,5 +94,28 @@ if [[ -n "${NOTARY_PROFILE:-}" ]]; then
     xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
     xcrun stapler staple "$DMG"
     echo "Notarized $DMG"
+
+    # 3. The update feed: one entry for this version, pointing at the image in its GitHub release.
+    #    sign_update prints the sparkle:edSignature and length attributes for the download.
+    SIGNATURE=$("$SPARKLE_BIN/sign_update" --account "$SPARKLE_ACCOUNT" "$DMG")
+    cat > dist/appcast.xml <<FEED
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+    <channel>
+        <title>Process Sentinel</title>
+        <link>$REPO_URL/releases</link>
+        <item>
+            <title>Version $VERSION</title>
+            <link>$REPO_URL/releases/tag/v$VERSION</link>
+            <pubDate>$(LC_ALL=C date -u "+%a, %d %b %Y %H:%M:%S +0000")</pubDate>
+            <sparkle:version>$BUILD</sparkle:version>
+            <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <enclosure url="$REPO_URL/releases/download/v$VERSION/ProcessSentinel-$VERSION.dmg" $SIGNATURE type="application/octet-stream"/>
+        </item>
+    </channel>
+</rss>
+FEED
+    echo "Wrote dist/appcast.xml"
 fi
 echo "Built $APP"

@@ -1,5 +1,6 @@
 #!/bin/zsh
-# Builds the notarized disk image and publishes it as a GitHub release tagged v<version>.
+# Builds the notarized disk image and publishes it, with the update feed (appcast.xml), as a
+# GitHub release tagged v<version>. Installed copies find the update through that feed.
 # Needs SIGN_IDENTITY (a "Developer ID Application: ..." certificate), NOTARY_PROFILE and the
 # GitHub CLI (gh), logged in. Bump VERSION in scripts/bundle.sh first.
 set -euo pipefail
@@ -29,5 +30,5 @@ fi
 VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" dist/ProcessSentinel.app/Contents/Info.plist)
 DMG=dist/ProcessSentinel-$VERSION.dmg
 
-"$GH" release create "v$VERSION" "$DMG" --target "$(git rev-parse HEAD)" \
+"$GH" release create "v$VERSION" "$DMG" dist/appcast.xml --target "$(git rev-parse HEAD)" \
     --title "Process Sentinel $VERSION" --generate-notes "$@"

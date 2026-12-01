@@ -5,6 +5,7 @@ import SwiftUI
 struct ProcessSentinelApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var model = AppModel()
+    @StateObject private var updater = UpdaterModel()
 
     var body: some Scene {
         WindowGroup("Process Sentinel") {
@@ -13,6 +14,10 @@ struct ProcessSentinelApp: App {
                 .frame(minWidth: 1100, minHeight: 650)
         }
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { updater.checkForUpdates() }
+                    .disabled(!updater.canCheckForUpdates)
+            }
             CommandMenu("Monitor") {
                 Button("Scan Now") { Task { await model.scan() } }
                     .keyboardShortcut("r")
@@ -24,6 +29,7 @@ struct ProcessSentinelApp: App {
         Settings {
             SettingsView()
                 .environmentObject(model)
+                .environmentObject(updater)
         }
     }
 }
