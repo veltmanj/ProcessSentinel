@@ -8,6 +8,13 @@ cd "$(dirname "$0")/.."
 : "${SIGN_IDENTITY:?set SIGN_IDENTITY to your Developer ID Application certificate}"
 : "${NOTARY_PROFILE:?set NOTARY_PROFILE to your notarytool keychain profile}"
 
+# Homebrew's bin directory is not on the PATH of every shell (e.g. non-login shells).
+GH=$(command -v gh || true)
+for candidate in /opt/homebrew/bin/gh /usr/local/bin/gh; do
+    [[ -z "$GH" && -x "$candidate" ]] && GH=$candidate
+done
+[[ -n "$GH" ]] || { echo "GitHub CLI (gh) not found; install it from https://cli.github.com" >&2; exit 1; }
+
 if [[ -n "$(git status --porcelain)" ]]; then
     echo "Working tree has uncommitted changes; commit them before releasing." >&2
     exit 1
@@ -22,5 +29,5 @@ fi
 VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" dist/ProcessSentinel.app/Contents/Info.plist)
 DMG=dist/ProcessSentinel-$VERSION.dmg
 
-gh release create "v$VERSION" "$DMG" --target "$(git rev-parse HEAD)" \
+"$GH" release create "v$VERSION" "$DMG" --target "$(git rev-parse HEAD)" \
     --title "Process Sentinel $VERSION" --generate-notes "$@"
