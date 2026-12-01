@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import SentinelCore
@@ -145,6 +146,24 @@ struct LedgerTests {
         let p = MonitoredProcess(record: r, assessment: RiskAssessment(score: 0, findings: []),
                                  identity: ProcessIdentity.of(r), disposition: .normal)
         #expect(ledger.match(p)?.list == .blacklist)
+    }
+}
+
+@Suite("File hashing")
+struct FileHashingTests {
+    @Test func hashesFilesLargerThanTheReadBuffer() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("hash-\(UUID()).bin")
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        try Data("abc".utf8).write(to: url)
+        #expect(FileInspector().sha256(path: url.path) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+
+        // 700 KB spans several 256 KB reads and ends mid-buffer.
+        let large = Data((0..<700_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        try large.write(to: url)
+        let expected = SHA256.hash(data: large).map { String(format: "%02x", $0) }.joined()
+        #expect(FileInspector().sha256(path: url.path) == expected)
+        #expect(FileInspector().sha256(path: url.path + ".missing") == nil)
     }
 }
 

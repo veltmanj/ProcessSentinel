@@ -14,17 +14,34 @@ public final class FileInspector: @unchecked Sendable {
         if let (cached, hash) = hashCache[path], cached == stamp { lock.unlock(); return hash }
         lock.unlock()
 
-        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { try? handle.close() }
-        var hasher = SHA256()
-        while true {
-            let chunk = handle.readData(ofLength: 1 << 20)
-            if chunk.isEmpty { break }
-            hasher.update(data: chunk)
-        }
-        let hash = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        guard let hash = Self.hash(path: path) else { return nil }
         lock.lock(); hashCache[path] = (stamp, hash); lock.unlock()
         return hash
+    }
+
+    /// SHA-256 of a file, read through one reused buffer.
+    ///
+    /// `FileHandle.readData` returns autoreleased objects, which a scan's worker threads do not
+    /// release until they finish — so hashing large binaries that way kept whole files in memory.
+    static func hash(path: String) -> String? {
+        let fd = open(path, O_RDONLY)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        let size = 256 * 1024
+        let buffer = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 16)
+        defer { buffer.deallocate() }
+
+        var hasher = SHA256()
+        while true {
+            let count = read(fd, buffer, size)
+            if count == 0 { break }
+            if count < 0 {
+                if errno == EINTR { continue }
+                return nil
+            }
+            hasher.update(bufferPointer: UnsafeRawBufferPointer(start: buffer, count: count))
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     public static func exists(_ path: String) -> Bool {

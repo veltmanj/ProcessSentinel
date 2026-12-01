@@ -18,7 +18,11 @@ public final class ProcessScanner: @unchecked Sendable {
         var records = [ProcessRecord?](repeating: nil, count: infos.count)
         let lock = NSLock()
         DispatchQueue.concurrentPerform(iterations: infos.count) { i in
-            let record = self.record(for: infos[i], sockets: sockets[infos[i].pid] ?? [], parentName: names[infos[i].ppid])
+            // Worker threads only drain their autorelease pool when the whole loop is done, so
+            // without a pool per process the temporary objects of every process pile up.
+            let record = autoreleasepool {
+                self.record(for: infos[i], sockets: sockets[infos[i].pid] ?? [], parentName: names[infos[i].ppid])
+            }
             lock.lock(); records[i] = record; lock.unlock()
         }
         return records.compactMap { $0 }
