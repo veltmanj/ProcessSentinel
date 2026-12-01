@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 CONFIG=${1:-release}
-VERSION=0.3.0   # app version; also names the .dmg and the GitHub release tag (v$VERSION)
+VERSION=0.3.1   # app version; also names the .dmg and the GitHub release tag (v$VERSION)
 # Build number: must grow with every release, because Sparkle compares it to decide what is newer.
 BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 
